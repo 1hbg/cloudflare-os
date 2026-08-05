@@ -1,0 +1,115 @@
+# Enterprise OS — sensitive backend workload.
+#
+# Runs ALL sensitive state (workspaces, gadget code, agent context, credentials,
+# gadget facet SQLite) inside self-hosted workerd. Single replica: Durable Object
+# state is single-writer; scaling this Deployment out would split the DO state.
+# Durability across pod reschedules comes from the encrypted backup CronJob
+# (21-backup-cronjob.yaml) restoring into the emptyDir on boot.
+#
+# Contrast notes (placeholders, rewritten by `contrast generate`):
+#   - runtimeClassName: contrast-cc -> versioned runtime class (CVM pod)
+#   - the Initializer injects the /contrast volume (tls-config + workload secret
+#     seed); the seed is our key source for state-at-rest encryption.
+#   - images MUST be digest-pinned (see $BACKEND_IMAGE_DIGEST).
+#   - memory request MUST equal limit for CVM sizing.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: enterprise-os-backend
+  namespace: enterprise-os
+  labels:
+    app: enterprise-os-backend
+spec:
+  replicas: 1 # single-writer DO semantics; do not scale out
+  selector:
+    matchLabels:
+      app: enterprise-os-backend
+  template:
+    metadata:
+      labels:
+        app: enterprise-os-backend
+      annotations:
+        # Placeholder: pinned workload secret identity (key release target).
+        contrast.edgeless.systems/workload-secret-id: "enterprise-os-backend-v1"
+        # Placeholder: service-mesh ingress/egress (mTLS between frontend and backend).
+        contrast.edgeless.systems/servicemesh-ingress: "true"
+        contrast.edgeless.systems/servicemesh-egress: "true"
+    spec:
+      runtimeClassName: contrast-cc # placeholder -> versioned (e.g. contrast-cc-metal-snp)
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: backend
+          image: ghcr.io/1hbg/enterprise-os-backend@sha256:$BACKEND_IMAGE_DIGEST # placeholder digest
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - containerPort: 9000
+              name: rpc
+          env:
+            - name: ENTERPRISE_MODE
+              value: "production"
+            - name: ENTERPRISE_REJECT_DEV
+              value: "1"
+            # Key source for state-at-rest encryption: the Contrast initializer's
+            # attested workload secret seed (HKDF-derived KEK). NEVER a Secret.
+            - name: ENTERPRISE_KEY_SOURCE
+              value: "contrast-seed:/contrast/secrets/workload-secret-seed"
+          readinessProbe:
+            tcpSocket:
+              port: 9000
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: 9000
+            initialDelaySeconds: 60
+            periodSeconds: 30
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "1024Mi" # request == limit (CVM sizing)
+            limits:
+              cpu: "1"
+              memory: "1024Mi"
+          volumeMounts:
+            - name: state
+              mountPath: /state
+            - name: tmp
+              mountPath: /tmp
+            # Populated by the Contrast Initializer at pod start; never by us.
+            - name: contrast-secrets
+              mountPath: /contrast
+              readOnly: true
+      volumes:
+        - name: state
+          # Ephemeral: durable copy lives in the encrypted bucket (ciphertext at rest).
+          # Swap for a (Block) PVC when pod-level state locality is preferred.
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+        - name: contrast-secrets
+          emptyDir: {} # replaced by the Contrast Initializer's projected volume
+      terminationGracePeriodSeconds: 30
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend
+  namespace: enterprise-os
+spec:
+  selector:
+    app: enterprise-os-backend
+  ports:
+    - port: 9000
+      targetPort: 9000
+      name: rpc

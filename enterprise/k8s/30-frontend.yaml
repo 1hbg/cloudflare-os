@@ -1,0 +1,103 @@
+# Enterprise OS — stateless frontend workload.
+#
+# Serves the pre-built SPA and proxies the sensitive API paths to the backend.
+# No state, no secrets. Runs as non-root nginx on 8080 with a read-only rootfs.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: enterprise-os-frontend
+  namespace: enterprise-os
+  labels:
+    app: enterprise-os-frontend
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: enterprise-os-frontend
+  template:
+    metadata:
+      labels:
+        app: enterprise-os-frontend
+      annotations:
+        # Placeholder: frontend can run outside the TEE; if confidential anyway,
+        # it needs only mesh egress to the backend.
+        contrast.edgeless.systems/servicemesh-egress: "true"
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101 # nginx user
+        runAsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: frontend
+          image: ghcr.io/1hbg/enterprise-os-frontend@sha256:$FRONTEND_IMAGE_DIGEST # placeholder digest
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - containerPort: 8080
+              name: http
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "64Mi"
+            limits:
+              cpu: "250m"
+              memory: "128Mi"
+          volumeMounts:
+            - name: nginx-cache
+              mountPath: /var/cache/nginx
+            - name: nginx-run
+              mountPath: /var/run
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: nginx-cache
+          emptyDir: {}
+        - name: nginx-run
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: frontend
+  namespace: enterprise-os
+spec:
+  selector:
+    app: enterprise-os-frontend
+  ports:
+    - port: 8080
+      targetPort: 8080
+      name: http
+---
+# Ingress — placeholder. Terminate TLS at the gateway; the SPA and /api ride this
+# single origin (WebSocket upgrade for /api is handled by the nginx proxy).
+# apiVersion: networking.k8s.io/v1
+# kind: Ingress
+# metadata:
+#   name: enterprise-os
+#   namespace: enterprise-os
+# spec:
+#   rules:
+#     - host: $PUBLIC_HOST
+#       http:
+#         paths:
+#           - path: /
+#             pathType: Prefix
+#             backend:
+#               service:
+#                 name: frontend
+#                 port:
+#                   number: 8080

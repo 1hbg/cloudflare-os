@@ -1,0 +1,10 @@
+# Enterprise OS — namespace.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: enterprise-os
+  labels:
+    # Placeholder: Contrast (Edgeless) confidential-computing namespace label if the
+    # deployment uses namespace-scoped policies. Per-pod opt-in is the runtimeClassName
+    # on each workload (see backend.yaml / frontend.yaml).
+    enterprise-os.edgeless.systems/confidential: "placeholder"

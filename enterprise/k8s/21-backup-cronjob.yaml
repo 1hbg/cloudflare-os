@@ -1,0 +1,90 @@
+# Enterprise OS — encrypted state backup (CronJob).
+#
+# Snapshots the backend's workerd state dir into an S3-compatible bucket as
+# client-side encrypted, authenticated envelopes (see enterprise/src/encrypted-backup.mjs).
+# S3 SSE alone is never relied on: the bucket only ever sees ciphertext keyed by the
+# attested key release.
+#
+# Credentials: fleet-scoped, short-lived, delivered at deploy time (EKS IRSA /
+# Workload Identity / Contrast-issued). No static AWS keys are stored anywhere in
+# this repo or in Kubernetes Secrets. $S3_ENDPOINT/$S3_BUCKET are placeholders.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: enterprise-os-backup
+  namespace: enterprise-os
+  labels:
+    app: enterprise-os-backup
+spec:
+  schedule: "*/15 * * * *"
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        metadata:
+          labels:
+            app: enterprise-os-backup
+          annotations:
+            contrast.edgeless.systems/workload-secret-id: "enterprise-os-backup-v1"
+        spec:
+          runtimeClassName: contrast-cc # placeholder -> versioned runtime class
+          restartPolicy: OnFailure
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: backup
+              image: ghcr.io/1hbg/enterprise-os-backend@sha256:$BACKEND_IMAGE_DIGEST # placeholder digest
+              imagePullPolicy: IfNotPresent
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              command:
+                - node
+                - /app/enterprise/src/encrypted-backup.mjs
+                - backup
+                - --state-dir
+                - /state
+              env:
+                - name: ENTERPRISE_MODE
+                  value: "production"
+                - name: ENTERPRISE_REJECT_DEV
+                  value: "1"
+                - name: ENTERPRISE_KEY_SOURCE
+                  value: "contrast-seed:/contrast/secrets/workload-secret-seed"
+                # S3-compatible state bucket (placeholders; credentials injected at
+                # deploy time via the pod identity, never via static Secrets).
+                - name: S3_ENDPOINT
+                  value: "$S3_ENDPOINT"
+                - name: S3_BUCKET
+                  value: "$S3_BUCKET"
+                - name: AWS_REGION
+                  value: "$S3_REGION"
+              resources:
+                requests:
+                  cpu: "100m"
+                  memory: "256Mi"
+                limits:
+                  cpu: "500m"
+                  memory: "256Mi"
+              volumeMounts:
+                - name: state
+                  mountPath: /state
+                - name: tmp
+                  mountPath: /tmp
+                - name: contrast-secrets
+                  mountPath: /contrast
+                  readOnly: true
+          volumes:
+            - name: state
+              emptyDir: {}
+            - name: tmp
+              emptyDir: {}
+            - name: contrast-secrets
+              emptyDir: {} # replaced by the Contrast Initializer's projected volume
