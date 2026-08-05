@@ -16,7 +16,7 @@ const ROOT = new URL("../..", import.meta.url).pathname;
 const ENTERPRISE = join(ROOT, "enterprise");
 
 // Directories that never contribute to a shipped artifact.
-const SKIP_DIRS = new Set(["node_modules", ".git", ".wrangler", "dist", "target", ".pnpm"]);
+const SKIP_DIRS = new Set(["node_modules", ".git", ".wrangler", "dist", "target", ".pnpm", "generated"]);
 const SKIP_FILES = new Set([
   "pnpm-lock.yaml",
   "Cargo.lock",
@@ -46,15 +46,20 @@ const CREDENTIAL_PATTERNS = [
 // Documented AWS SigV4 test vector (sigv4.mjs self-check) — not a real credential.
 const ALLOWED_VALUES = new Set(["AKIDEXAMPLE", "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY"]);
 
-// Production artifacts that must never contain dev-mode material.
+// Production artifacts that must never contain dev-mode material. The base
+// manifests and the contrast overlay are production-path; the local overlay is
+// an explicit SIMULATION-NOT-ATTESTED overlay and is intentionally excluded.
 const PROD_FILES = [
   "enterprise/images/backend.Dockerfile",
   "enterprise/images/frontend.Dockerfile",
   "enterprise/images/backend-entrypoint.sh",
-  "enterprise/k8s/20-backend.yaml",
-  "enterprise/k8s/21-backup-cronjob.yaml",
-  "enterprise/k8s/30-frontend.yaml",
-  "enterprise/k8s/10-networkpolicy.yaml",
+  "enterprise/k8s/base/20-backend.yaml",
+  "enterprise/k8s/base/21-backup-cronjob.yaml",
+  "enterprise/k8s/base/30-frontend.yaml",
+  "enterprise/k8s/base/10-networkpolicy.yaml",
+  "enterprise/k8s/overlay/contrast/20-backend.yaml",
+  "enterprise/k8s/overlay/contrast/21-backup-cronjob.yaml",
+  "enterprise/k8s/overlay/contrast/40-coordinator-egress.yaml",
 ];
 const DEV_MARKERS = [
   [/ENTERPRISE_DEV_KEY\s*=/, "dev key env in production artifact"],
@@ -127,12 +132,15 @@ if (!entrypoint.includes("key-source.mjs verify")) {
   fail("backend-entrypoint.sh", "must fail closed on missing key source");
 }
 
-// ---- no plaintext Secret objects in k8s ----
-for (const f of readdirSync(join(ENTERPRISE, "k8s"))) {
-  if (!f.endsWith(".yaml")) continue;
-  const text = readFileSync(join(ENTERPRISE, "k8s", f), "utf8");
+// ---- no plaintext Secret objects in k8s (base + overlays) ----
+const k8sYaml = [];
+const k8sDirs = [join(ENTERPRISE, "k8s", "base"), join(ENTERPRISE, "k8s", "overlay")];
+for (const dir of k8sDirs) walk(dir, k8sYaml);
+for (const f of k8sYaml.filter(p => p.endsWith(".yaml"))) {
+  const rel = relative(ROOT, f);
+  const text = readFileSync(f, "utf8");
   if (/^kind:\s*Secret\s*$/m.test(text)) {
-    fail(`k8s/${f}`, "plaintext Secret object present (keys must come from attested key release)");
+    fail(rel, "plaintext Secret object present (keys must come from attested key release)");
   }
 }
 

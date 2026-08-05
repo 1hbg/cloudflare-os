@@ -1,7 +1,9 @@
-# Enterprise OS — stateless frontend workload.
+# Enterprise OS — stateless frontend workload (base, platform-generic).
 #
 # Serves the pre-built SPA and proxies the sensitive API paths to the backend.
 # No state, no secrets. Runs as non-root nginx on 8080 with a read-only rootfs.
+# Intentionally outside the TEE by default (static content, no sensitive state);
+# the contrast overlay can move it into a CVM if desired.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -18,10 +20,6 @@ spec:
     metadata:
       labels:
         app: enterprise-os-frontend
-      annotations:
-        # Placeholder: frontend can run outside the TEE; if confidential anyway,
-        # it needs only mesh egress to the backend.
-        contrast.edgeless.systems/servicemesh-egress: "true"
     spec:
       securityContext:
         runAsNonRoot: true
@@ -37,7 +35,8 @@ spec:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities:
-              drop: ["ALL"]
+              drop:
+                - ALL
           ports:
             - containerPort: 8080
               name: http

@@ -1,0 +1,10 @@
+# Enterprise OS — namespace (base, platform-generic).
+#
+# No confidential-computing bits here: TEE opt-in is per-pod via the
+# runtimeClassName set by the chosen overlay (contrast / local), never via
+# namespace labels. Overlays are applied on top of this base at render time
+# (see enterprise/scripts/render-overlay.mjs).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: enterprise-os

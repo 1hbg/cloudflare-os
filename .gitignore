@@ -39,3 +39,8 @@ wrangler.dev.jsonc
 .dev.vars.*
 **/.dev.vars
 **/.dev.vars.*
+
+# Enterprise OS: rendered k8s overlay output (includes the local simulation dev key).
+enterprise/k8s/generated/
+enterprise/k8s/overlay/local/dev-key
+enterprise/k8s/overlay/*/vars.env

@@ -101,6 +101,19 @@ export interface PublicApi extends RpcTarget {
   createAccount(username: string, displayName: string, passwordHash: Uint8Array)
       : Promise<string | null>;
 
+  // Authenticate with an OIDC ID token (RS256) issued by the deployment's enterprise identity
+  // provider (e.g. Entra ID or Okta). The server verifies the token's signature against the
+  // issuer's JWKS and checks its issuer, audience, expiry, and tenant claim against the
+  // ENTERPRISE_OIDC_* configuration; the session is bound to the verified
+  // `oidc:<tenant>:<subject>` identity (the account is created on first sign-in).
+  //
+  // Returns a token to store in local storage and pass to `authenticate()` in the future, or null
+  // when OIDC is not configured on this deployment (or when signups are closed and the user
+  // doesn't exist yet). Verification failures throw.
+  //
+  // When the server uses OIDC for authentication, username/password login and signup are disabled.
+  authenticateWithOidc(assertion: string): Promise<string | null>;
+
   // Fetch blueprint metadata by ID. Returns null if the blueprint doesn't exist. No
   // authentication required (knowing the ID is sufficient, since a blueprint is "just data").
   getBlueprint(id: string): Promise<BlueprintPublicInfo | null>;

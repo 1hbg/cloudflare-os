@@ -1,0 +1,35 @@
+# Enterprise OS — Contrast overlay patch: backup CronJob.
+#
+# The backup CronJob is part of the SAME workload as the backend: it must derive
+# the identical state-at-rest KEK, so it uses the SAME workload-secret-id as the
+# backend and the same contrast-seed key source. (The workload secret is derived
+# from the Coordinator's secret seed plus the workload secret ID; different IDs
+# would yield different KEKs and the backup ciphertext could not be restored.)
+# See NOTES.md and the README in this directory for citations.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: enterprise-os-backup
+  namespace: enterprise-os
+spec:
+  jobTemplate:
+    spec:
+      template:
+        metadata:
+          annotations:
+            contrast.edgeless.systems/workload-secret-id: "enterprise-os-backend-v1"
+        spec:
+          # Versioned contrast-cc-* placeholder (see NOTES.md).
+          runtimeClassName: $CONTRAST_RUNTIME_CLASS
+          containers:
+            - name: backup
+              env:
+                - name: ENTERPRISE_KEY_SOURCE
+                  value: "contrast-seed:/contrast/secrets/workload-secret-seed"
+              volumeMounts:
+                - name: contrast-secrets
+                  mountPath: /contrast
+                  readOnly: true
+          volumes:
+            - name: contrast-secrets
+              emptyDir: {} # populated by the Contrast Initializer; never by us

@@ -20,10 +20,21 @@ export function hasAuthGatekeepers(env: Cloudflare.Env): boolean {
   return getAuthGatekeeperAllowlist(env).length > 0;
 }
 
+// Whether the deployment runs in production identity mode (enterprise OIDC, e.g. Entra ID / Okta).
+// When ENTERPRISE_OIDC_ISSUER is set, the deployment's identity comes exclusively from a verified
+// OIDC ID token (PublicApi.authenticateWithOidc): username/password login and signup are disabled,
+// and session-token authentication only accepts OIDC-bound identities (`oidc:<tenant>:<subject>`).
+export function isOidcEnabled(env: Cloudflare.Env): boolean {
+  return Boolean(env.ENTERPRISE_OIDC_ISSUER);
+}
+
 // Whether username/password login + signup is available. Enabled by default. An installation can
 // set DISABLE_PASSWORD_AUTH=true to be OAuth-only — but that only takes effect when at least one
 // auth gatekeeper is allowlisted, otherwise we'd lock everyone out, so password auth stays on.
+// Production identity mode (OIDC) always disables it: the enterprise identity provider is the only
+// way in.
 export function isPasswordAuthEnabled(env: Cloudflare.Env): boolean {
+  if (isOidcEnabled(env)) return false;
   if (env.DISABLE_PASSWORD_AUTH !== "true") return true;
   return !hasAuthGatekeepers(env);
 }

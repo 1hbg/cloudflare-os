@@ -7,7 +7,7 @@
 # Build (context = repo root, after `pnpm --filter @gadgets/workshop-frontend build`):
 #   docker build -f enterprise/images/frontend.Dockerfile -t ghcr.io/1hbg/enterprise-os-frontend:<tag> .
 
-FROM nginx:1.27-alpine
+FROM docker.io/library/nginx:1.27-alpine
 COPY packages/workshop-frontend/dist /usr/share/nginx/html
 COPY enterprise/images/nginx.conf /etc/nginx/conf.d/default.conf
 RUN chown -R nginx:nginx /usr/share/nginx/html /var/cache/nginx /var/run \

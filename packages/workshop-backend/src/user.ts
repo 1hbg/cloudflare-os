@@ -409,6 +409,32 @@ export class UserDurableObject extends DurableObject<Cloudflare.Env> {
     return this.#newSessionToken();
   }
 
+  // Log in via a verified enterprise OIDC identity (production identity mode), creating the account
+  // on first use. The user DO is keyed by the identity string `oidc:<tenant>:<subject>` (this DO's
+  // id derives from idFromName(identity)), so `identity` is also used as the profile id. The
+  // initial display name is the caller-provided subject claim; the user can rename themselves later
+  // via setOwnDisplayName. Password login is left disabled for these accounts — the same storage
+  // writes as the gatekeeper/CF-Access login-or-create paths (created + profile singletons).
+  //
+  // Returns the session secret and whether the account was just created, or null when the account
+  // doesn't yet exist and `allowCreate` is false (deployment signups are closed) — existing users
+  // can still sign in.
+  async loginOrCreateViaOidc(identity: string, displayName: string, allowCreate: boolean)
+      : Promise<{ secret: string; created: boolean } | null> {
+    let created = false;
+    if (!this.storage.created.get()) {
+      if (!allowCreate) return null;
+      this.storage.created.put(true);
+      this.storage.profile.put({
+        type: "user",
+        name: displayName,
+        id: identity,
+      });
+      created = true;
+    }
+    return { secret: await this.#newSessionToken(), created };
+  }
+
   // Whether this account has a password set (false for gatekeeper sign-in accounts).
   async hasPasswordLogin(): Promise<boolean> {
     return this.storage.passwordHashHash.get() !== null;

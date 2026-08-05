@@ -16,6 +16,9 @@ export default defineConfig({
         compatibilityFlags: ['experimental', 'nodejs_compat'],
         durableObjects: {
           TEST_OVERSEER: { className: 'OverseerDurableObject', useSQLite: true },
+          // Test-only binding so oidc.test.ts can exercise UserDurableObject's OIDC login-or-create
+          // path (loginOrCreateViaOidc) through runInDurableObject without a full deployment config.
+          TEST_USER: { className: 'UserDurableObject', useSQLite: true },
         },
       },
     }),

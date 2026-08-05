@@ -68,6 +68,17 @@ declare global {
       // on to avoid locking everyone out).
       DISABLE_PASSWORD_AUTH?: string;
 
+      // Enterprise production identity mode (OIDC, e.g. Entra ID / Okta). When ENTERPRISE_OIDC_ISSUER
+      // is set, username/password login + signup are disabled and sign-in happens exclusively via
+      // PublicApi.authenticateWithOidc() with a verified RS256 ID token; users are keyed by
+      // `oidc:<tenant>:<subject>` and created on first sign-in. When unset, this mode is off and
+      // password / CF Access auth behave as before. Fail-closed: with the issuer set, a missing
+      // audience or empty tenant allowlist makes verification refuse.
+      ENTERPRISE_OIDC_ISSUER?: string;            // Issuer URL; JWKS is fetched from <issuer>/.well-known/jwks.json
+      ENTERPRISE_OIDC_AUDIENCE?: string;          // Required audience (application/client id) for ID tokens
+      ENTERPRISE_OIDC_ALLOWED_TENANTS?: string;   // Comma-separated tenant ids allowed to sign in
+      ENTERPRISE_OIDC_TENANT_CLAIM?: string;      // Claim carrying the tenant id (default "tid")
+
       // Enables the Cloudflare free-tier limits + top-up flow when set to "true".
       ENABLE_CLOUDFLARE_LIMITS?: string;
 

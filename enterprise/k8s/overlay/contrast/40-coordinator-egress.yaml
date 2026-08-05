@@ -1,0 +1,35 @@
+# Enterprise OS — Contrast overlay: coordinator egress NetworkPolicy.
+#
+# The Contrast Initializer (init container injected by `contrast generate`) polls
+# the `coordinator-ready` service until the Coordinator is ready, then performs
+# remote attestation and fetches the workload secret seed + mesh certificates.
+# The workloads themselves may also call the Coordinator's transit secrets API.
+# This policy lets every pod in the namespace egress to the Coordinator only.
+#
+# Coordinator services/ports (from the official coordinator.yml, v1.23.0, see
+# NOTES.md): `coordinator` (LoadBalancer, user API for the CLI) and
+# `coordinator-ready` (ClusterIP, mesh API for initializers) both expose
+#   1313 userapi, 1314 httpapi, 7777 meshapi, 8200 transitapi.
+# Workloads only need the mesh API (7777) and, optionally, transit (8200).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: contrast-coordinator-egress
+  namespace: enterprise-os
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: enterprise-os
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: coordinator
+      ports:
+        - protocol: TCP
+          port: 7777 # mesh API (Initializer <-> coordinator-ready)
+        - protocol: TCP
+          port: 8200 # transit secrets API (optional)

@@ -1,9 +1,10 @@
-# Enterprise OS — encrypted state backup (CronJob).
+# Enterprise OS — encrypted state backup (CronJob) (base, platform-generic).
 #
 # Snapshots the backend's workerd state dir into an S3-compatible bucket as
 # client-side encrypted, authenticated envelopes (see enterprise/src/encrypted-backup.mjs).
-# S3 SSE alone is never relied on: the bucket only ever sees ciphertext keyed by the
-# attested key release.
+# S3 SSE alone is never relied on: the bucket only ever sees ciphertext keyed by
+# the key source injected by the overlay (attested workload secret for contrast,
+# dev-only key file for local — SIMULATION-NOT-ATTESTED).
 #
 # Credentials: fleet-scoped, short-lived, delivered at deploy time (EKS IRSA /
 # Workload Identity / Contrast-issued). No static AWS keys are stored anywhere in
@@ -25,10 +26,7 @@ spec:
         metadata:
           labels:
             app: enterprise-os-backup
-          annotations:
-            contrast.edgeless.systems/workload-secret-id: "enterprise-os-backup-v1"
         spec:
-          runtimeClassName: contrast-cc # placeholder -> versioned runtime class
           restartPolicy: OnFailure
           securityContext:
             runAsNonRoot: true
@@ -44,7 +42,8 @@ spec:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true
                 capabilities:
-                  drop: ["ALL"]
+                  drop:
+                    - ALL
               command:
                 - node
                 - /app/enterprise/src/encrypted-backup.mjs
@@ -56,8 +55,6 @@ spec:
                   value: "production"
                 - name: ENTERPRISE_REJECT_DEV
                   value: "1"
-                - name: ENTERPRISE_KEY_SOURCE
-                  value: "contrast-seed:/contrast/secrets/workload-secret-seed"
                 # S3-compatible state bucket (placeholders; credentials injected at
                 # deploy time via the pod identity, never via static Secrets).
                 - name: S3_ENDPOINT
@@ -78,13 +75,8 @@ spec:
                   mountPath: /state
                 - name: tmp
                   mountPath: /tmp
-                - name: contrast-secrets
-                  mountPath: /contrast
-                  readOnly: true
           volumes:
             - name: state
               emptyDir: {}
             - name: tmp
               emptyDir: {}
-            - name: contrast-secrets
-              emptyDir: {} # replaced by the Contrast Initializer's projected volume

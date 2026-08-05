@@ -1,0 +1,31 @@
+# Enterprise OS — local simulation overlay patch: backup CronJob.
+#
+# SIMULATION-NOT-ATTESTED (same rules as 20-backend.yaml in this overlay):
+# the backup job uses the same locally generated dev key so it derives the
+# identical KEK and can encrypt/decrypt the same state ciphertext.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: enterprise-os-backup
+  namespace: enterprise-os
+spec:
+  jobTemplate:
+    spec:
+      template:
+        metadata:
+          annotations:
+            enterprise-os.edgeless.systems/simulation: "not-attested"
+        spec:
+          containers:
+            - name: backup
+              env:
+                - name: ENTERPRISE_KEY_SOURCE
+                  value: "file:/run/secrets/dev-key"
+              volumeMounts:
+                - name: dev-key
+                  mountPath: /run/secrets
+                  readOnly: true
+          volumes:
+            - name: dev-key
+              configMap:
+                name: enterprise-os-dev-key

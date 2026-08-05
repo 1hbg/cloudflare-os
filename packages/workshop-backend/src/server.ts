@@ -4,7 +4,8 @@ import type { JWTPayload } from "jose";
 import { PublicApi, AuthenticatedApi, Overseer, GadgetMetadataWithTimestamps, AiChatAuthorInfo, AiModelConfig, AiGatewayInfo, AiModelProvider, ConnectedAccountsSubscriber, ConnectedAccountsFilter, GatekeeperVendorFilter, ObserverConfigCallback, BlueprintLibrarySummary, BlueprintPublicInfo, BlueprintUserSummary, BlueprintBindingAssignment, AgentSpawnerConfig, WorkpieceId, BLUEPRINT_SCREENSHOT_PATH_PREFIX, BLUEPRINT_SCREENSHOT_R2_PREFIX, blueprintScreenshotUrl, ServerConfig, CloudflareUsageInfo, CloudflareAccountOption, LoginAttempt, GatekeeperAppInfo, AdminApi, GatekeeperVendorInfo, OutputFormatOffer, ListOutputsResult, createOpenGadgetError, getOpenGadgetErrorCode, OPEN_GADGET_ERROR_CODES } from '@gadgets/workshop-shared/api';
 import type { UiFeatureFlags } from "@gadgets/workshop-shared/feature-flags";
 import { getServerConfig } from "./deployment-config.js";
-import { isPasswordAuthEnabled, getAuthGatekeeperAllowlist } from "./auth/config.js";
+import { isPasswordAuthEnabled, isOidcEnabled, getAuthGatekeeperAllowlist } from "./auth/config.js";
+import { isOidcIdentity, oidcIdentityName, verifyOidcAssertion } from "./auth/oidc.js";
 import { getAuthVendorBinding } from "./auth/auth-vendors.js";
 import { getUsageInfo } from "./ai-gateway-billing/limits/usage-checker.js";
 import { listConnectedAccounts, selectAccount } from "./ai-gateway-billing/cloudflare/connection-service.js";
@@ -661,15 +662,53 @@ class PublicApiImpl extends RpcTarget implements PublicApi {
     return { url, attempt: new LoginAttemptImpl(pending) };
   }
 
-  async authenticate(token: string): Promise<AuthenticatedApi> {
-    let split = token.split(':');
-    if (split.length !== 2) {
-      throw new Error("Invalid session token.");
+  // Production identity mode (enterprise OIDC). Verifies the RS256 ID token against the
+  // ENTERPRISE_OIDC_* configuration and mints a session for the user keyed by
+  // `oidc:<tenant>:<subject>`, creating the account on first sign-in (subject to signups being
+  // enabled, like the gatekeeper and Cloudflare Access flows). Returns null when OIDC is not
+  // configured on this deployment; verification failures throw a descriptive error.
+  async authenticateWithOidc(assertion: string): Promise<string | null> {
+    if (!isOidcEnabled(this.env)) {
+      return null;
+    }
+    if (this.env.CF_ACCESS_AUD) {
+      throw new Error("This deployment requires Cloudflare Access authentication.");
     }
 
-    let userId = this.users.idFromName(split[0]);
+    const identity = await verifyOidcAssertion(assertion, this.env);
+    const username = oidcIdentityName(identity.tenant, identity.subject);
+    let id = this.users.idFromName(username);
+    let user = this.users.get(id);
+
+    const signupsEnabled = (await readAdminConfig(this.env)).signupsEnabled;
+    const result = await user.loginOrCreateViaOidc(username, identity.subject, signupsEnabled);
+    if (!result) return null;
+
+    return `${username}:${result.secret}`;
+  }
+
+  async authenticate(token: string): Promise<AuthenticatedApi> {
+    // Session tokens are "<user-do-name>:<secret>". OIDC-bound user names themselves contain
+    // colons (`oidc:<tenant>:<subject>`), so split on the LAST colon: the secret is base64 (never
+    // contains a colon) and everything before it is the DO name. Password/CF-Access names never
+    // contain colons, so this is backward compatible.
+    let sep = token.lastIndexOf(":");
+    if (sep <= 0 || sep === token.length - 1) {
+      throw new Error("Invalid session token.");
+    }
+    let name = token.slice(0, sep);
+    let secret = token.slice(sep + 1);
+
+    // In production identity mode the only identities that exist are OIDC-bound ones; reject
+    // tokens minted for password-era users outright. (The token minted by authenticateWithOidc is
+    // itself `oidc:`-prefixed, so it authenticates normally.)
+    if (isOidcEnabled(this.env) && !isOidcIdentity(name)) {
+      throw new Error("This deployment requires OIDC sign-in.");
+    }
+
+    let userId = this.users.idFromName(name);
     let stub = this.users.get(userId);
-    await stub.authenticate(split[1]);
+    await stub.authenticate(secret);
     recordAnalytics(this.ctx, this.env, {
       event_name: "user_authenticated",
       user_id: userId.toString(),
@@ -707,6 +746,9 @@ class PublicApiImpl extends RpcTarget implements PublicApi {
     if (this.env.CF_ACCESS_AUD) {
       throw new Error("This deployment requires Cloudflare Access authentication.");
     }
+    if (isOidcEnabled(this.env)) {
+      throw new Error("This deployment requires OIDC sign-in.");
+    }
     if (!isPasswordAuthEnabled(this.env)) {
       throw new Error("Password login is disabled on this deployment. Use a sign-in option.");
     }
@@ -732,6 +774,9 @@ class PublicApiImpl extends RpcTarget implements PublicApi {
       : Promise<string | null> {
     if (this.env.CF_ACCESS_AUD) {
       throw new Error("This deployment requires Cloudflare Access authentication.");
+    }
+    if (isOidcEnabled(this.env)) {
+      throw new Error("This deployment requires OIDC sign-in.");
     }
     if (!isPasswordAuthEnabled(this.env)) {
       throw new Error("Password signup is disabled on this deployment. Use a sign-in option.");

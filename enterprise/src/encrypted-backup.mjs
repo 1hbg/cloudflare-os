@@ -146,11 +146,13 @@ export function fsStorage(bucketDir) {
 }
 
 export function s3Storage({ endpoint, bucket, region, accessKeyId, secretAccessKey, sessionToken }) {
-  const host = new URL(endpoint).host;
+  const endpointUrl = new URL(endpoint);
+  const scheme = endpointUrl.protocol; // "http:" or "https:" — honor the endpoint as configured
+  const host = endpointUrl.host;
   return {
     name: "s3",
     async put(key, bytes) {
-      const url = new URL(`https://${host}/${bucket}/${key}`);
+      const url = new URL(`${scheme}//${host}/${bucket}/${key}`);
       const signed = signRequest({
         method: "PUT", host: url.host, path: url.pathname,
         region, accessKeyId, secretAccessKey, sessionToken,
@@ -163,7 +165,7 @@ export function s3Storage({ endpoint, bucket, region, accessKeyId, secretAccessK
       if (!res.ok) throw new Error(`S3 PUT ${key} failed: ${res.status} ${await res.text()}`);
     },
     async get(key) {
-      const url = new URL(`https://${host}/${bucket}/${key}`);
+      const url = new URL(`${scheme}//${host}/${bucket}/${key}`);
       const signed = signRequest({
         method: "GET", host: url.host, path: url.pathname,
         region, accessKeyId, secretAccessKey, sessionToken,
@@ -174,7 +176,7 @@ export function s3Storage({ endpoint, bucket, region, accessKeyId, secretAccessK
       return Buffer.from(await res.arrayBuffer());
     },
     async list(prefix) {
-      const url = new URL(`https://${host}/${bucket}?list-type=2&prefix=${encodeURIComponent(prefix)}`);
+      const url = new URL(`${scheme}//${host}/${bucket}?list-type=2&prefix=${encodeURIComponent(prefix)}`);
       const signed = signRequest({
         method: "GET", host: url.host, path: url.pathname, query: url.search.slice(1),
         region, accessKeyId, secretAccessKey, sessionToken,

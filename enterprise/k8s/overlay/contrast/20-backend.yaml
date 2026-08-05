@@ -1,0 +1,60 @@
+# Enterprise OS — Contrast (Edgeless) confidential-computing overlay.
+#
+# Strategic-merge-style YAML patches applied on top of enterprise/k8s/base/ by
+# enterprise/scripts/render-overlay.mjs. They add ONLY Contrast-specific bits,
+# all of which are documented (see enterprise/k8s/NOTES.md for citations):
+#
+#   - runtimeClassName: $CONTRAST_RUNTIME_CLASS — versioned placeholder, e.g.
+#     `contrast-cc-metal-qemu-snp` (bare-metal SEV-SNP). `contrast generate`
+#     rewrites the generic `contrast-cc` placeholder to a versioned class; with a
+#     versioned name like this one the RuntimeClass is taken as-is (installed
+#     name is `contrast-cc-metal-qemu-snp-<hash>`, see NOTES.md).
+#   - contrast.edgeless.systems/workload-secret-id — pins the per-workload
+#     secret identity used to derive the state-at-rest KEK. The backup CronJob
+#     uses the SAME id as the backend: it is part of the same workload and must
+#     derive the identical KEK to restore/back up the same ciphertext.
+#   - contrast.edgeless.systems/servicemesh-ingress — documented format
+#     `<name>#<port>#<disable-TLS>`; `backend#9000#false` keeps Envoy TLS
+#     termination on 9000 but exempts the (non-TEE) frontend from presenting a
+#     client certificate, so the existing nginx upstream `backend:9000` works
+#     unchanged.
+#   - contrast-secrets emptyDir volume mounted at /contrast — populated by the
+#     Contrast Initializer at pod start with the workload secret seed
+#     (`/contrast/secrets/workload-secret-seed`) and the mesh TLS config
+#     (`/contrast/tls-config/…`). Never created by us.
+#   - ENTERPRISE_KEY_SOURCE=contrast-seed:/contrast/secrets/workload-secret-seed
+#     — the attested key source for state-at-rest encryption (HKDF-derived KEK).
+#   - contrast-coordinator-egress NetworkPolicy — lets the Initializer and the
+#     workloads reach the Coordinator mesh API (7777) and transit API (8200).
+#
+# IMPORTANT: This overlay is NOT attestation. It only wires the seams Contrast
+# documents; nothing here is verified on real TEE hardware, and the rendered
+# output still needs `contrast generate`/`kubectl apply`/`contrast set` against
+# a live cluster (see README.md in this directory).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: enterprise-os-backend
+  namespace: enterprise-os
+spec:
+  template:
+    metadata:
+      annotations:
+        contrast.edgeless.systems/workload-secret-id: "enterprise-os-backend-v1"
+        contrast.edgeless.systems/servicemesh-ingress: "backend#9000#false"
+    spec:
+      # Versioned contrast-cc-* placeholder (see NOTES.md). Resolved by the
+      # render script from the vars file; render FAILS if it stays placeholder.
+      runtimeClassName: $CONTRAST_RUNTIME_CLASS
+      containers:
+        - name: backend
+          env:
+            - name: ENTERPRISE_KEY_SOURCE
+              value: "contrast-seed:/contrast/secrets/workload-secret-seed"
+          volumeMounts:
+            - name: contrast-secrets
+              mountPath: /contrast
+              readOnly: true
+      volumes:
+        - name: contrast-secrets
+          emptyDir: {} # populated by the Contrast Initializer; never by us
